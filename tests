@@ -1,0 +1,40 @@
+import json
+import unittest
+from unittest.mock import patch, MagicMock
+from urllib.error import HTTPError
+from bailian_client import ask_workflow, BailianError
+
+def reply(output):
+    response = MagicMock()
+    response.__enter__.return_value.read.return_value = json.dumps({"output": output}).encode()
+    return response
+
+class ClientTest(unittest.TestCase):
+    @patch("bailian_client.urlopen")
+    def test_first_turn(self, mock):
+        mock.return_value = reply({"text": "测试结果", "session_id": "s1"})
+        self.assertEqual(ask_workflow("app", "example", "问题"), ("测试结果", "s1"))
+        req = mock.call_args.args[0]
+        self.assertEqual(json.loads(req.data)["input"], {"prompt": "问题"})
+        self.assertEqual(req.get_header("Authorization"), "Bearer example")
+
+    @patch("bailian_client.urlopen")
+    def test_followup(self, mock):
+        mock.return_value = reply({"text": "追问结果", "session_id": "s2"})
+        self.assertEqual(ask_workflow("app", "example", "继续", "s1"), ("追问结果", "s2"))
+        self.assertEqual(json.loads(mock.call_args.args[0].data)["input"]["session_id"], "s1")
+
+    @patch("bailian_client.urlopen")
+    def test_empty_answer(self, mock):
+        mock.return_value = reply({"text": ""})
+        with self.assertRaisesRegex(BailianError, "空回答"):
+            ask_workflow("app", "example", "问题")
+
+    @patch("bailian_client.urlopen")
+    def test_http_error(self, mock):
+        mock.side_effect = HTTPError("https://example.invalid", 401, "Unauthorized", {}, None)
+        with self.assertRaisesRegex(BailianError, "鉴权失败"):
+            ask_workflow("app", "example", "问题")
+
+if __name__ == "__main__":
+    unittest.main()
